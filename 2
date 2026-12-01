@@ -1,0 +1,70 @@
+-- DRAGON X V6 | Visual utilities for an authorized Roblox experience.
+-- LocalScript: StarterPlayer > StarterPlayerScripts.
+local Players = game:GetService('Players')
+local UIS = game:GetService('UserInputService')
+local Run = game:GetService('RunService')
+local player = Players.LocalPlayer
+local pg = player:WaitForChild('PlayerGui')
+local old = pg:FindFirstChild('DragonXVisualV6')
+if old then old:Destroy() end
+local C = {bg=Color3.fromRGB(13,15,21), card=Color3.fromRGB(28,31,40), red=Color3.fromRGB(245,62,81), white=Color3.fromRGB(240,242,248), muted=Color3.fromRGB(157,166,184)}
+local function new(kind,parent,props)
+    local o=Instance.new(kind)
+    for k,v in pairs(props or {}) do o[k]=v end
+    o.Parent=parent
+    return o
+end
+local function rounded(o,n) new('UICorner',o,{CornerRadius=UDim.new(0,n or 10)}) end
+local gui=new('ScreenGui',pg,{Name='DragonXVisualV6',ResetOnSpawn=false})
+local root=new('Frame',gui,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),Size=UDim2.fromOffset(460,340),BackgroundColor3=C.bg,BorderSizePixel=0})
+rounded(root,16)
+new('UIStroke',root,{Color=C.red,Transparency=.45,Thickness=1})
+local scale=new('UIScale',root,{Scale=1})
+local function fit()
+    local camera=workspace.CurrentCamera
+    if camera then local s=camera.ViewportSize; scale.Scale=math.min(1,s.X/490,s.Y/370) end
+end
+local function label(txt,x,y,w,h,size,color)
+    return new('TextLabel',root,{Text=txt,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundTransparency=1,TextColor3=color or C.white,Font=Enum.Font.GothamBold,TextSize=size,TextXAlignment=Enum.TextXAlignment.Left})
+end
+local function button(txt,x,y,w,h,fn)
+    local b=new('TextButton',root,{Text=txt,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=C.card,TextColor3=C.white,Font=Enum.Font.GothamBold,TextSize=14,BorderSizePixel=0})
+    rounded(b); b.Activated:Connect(fn); return b
+end
+label('DRAGON X / V6',20,12,370,36,24,C.red)
+label('VISUAL UTILITIES  /  LOCAL CLIENT',20,50,420,22,12,C.muted)
+local fpsLabel=label('FPS: --',20,83,205,30,18)
+local fovLabel=label('FOV: --',240,83,200,30,18)
+local originals={}
+local function remember(cam) if cam and originals[cam]==nil then originals[cam]=cam.FieldOfView end end
+local function fov(delta)
+    local cam=workspace.CurrentCamera
+    if cam then remember(cam); cam.FieldOfView=math.clamp(cam.FieldOfView+delta,40,120) end
+end
+local function restore()
+    for cam,value in pairs(originals) do if cam.Parent then cam.FieldOfView=value end end
+    table.clear(originals)
+end
+button('FOV - 5',20,126,205,46,function() fov(-5) end)
+button('FOV + 5',235,126,205,46,function() fov(5) end)
+button('RESET FOV',20,185,420,42,restore)
+local showFPS=true
+button('TOGGLE FPS DISPLAY',20,239,420,42,function() showFPS=not showFPS; fpsLabel.Visible=showFPS end)
+label('G: mostrar / esconder  |  Sem automacoes de jogo',20,296,420,24,11,C.muted)
+button('X',400,13,40,34,function() root.Visible=false end)
+local toggle=new('TextButton',gui,{Text='DX',Position=UDim2.fromOffset(12,120),Size=UDim2.fromOffset(48,40),BackgroundColor3=C.red,TextColor3=C.white,Font=Enum.Font.GothamBold,TextSize=15,BorderSizePixel=0})
+rounded(toggle)
+toggle.Activated:Connect(function() root.Visible=not root.Visible end)
+local input=UIS.InputBegan:Connect(function(key,processed) if not processed and key.KeyCode==Enum.KeyCode.G then root.Visible=not root.Visible end end)
+local frames,elapsed=0,0
+local update=Run.RenderStepped:Connect(function(dt)
+    frames+=1; elapsed+=dt
+    if elapsed>=.5 then
+        fpsLabel.Text=string.format('FPS: %.0f',frames/elapsed)
+        local camera=workspace.CurrentCamera
+        if camera then fovLabel.Text=string.format('FOV: %.0f',camera.FieldOfView) end
+        fit(); frames=0; elapsed=0
+    end
+end)
+fit()
+gui.Destroying:Connect(function() input:Disconnect(); update:Disconnect(); restore() end)
