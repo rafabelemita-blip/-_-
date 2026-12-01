@@ -1,70 +1,377 @@
--- DRAGON X V6 | Visual utilities for an authorized Roblox experience.
--- LocalScript: StarterPlayer > StarterPlayerScripts.
-local Players = game:GetService('Players')
-local UIS = game:GetService('UserInputService')
-local Run = game:GetService('RunService')
-local player = Players.LocalPlayer
-local pg = player:WaitForChild('PlayerGui')
-local old = pg:FindFirstChild('DragonXVisualV6')
-if old then old:Destroy() end
-local C = {bg=Color3.fromRGB(13,15,21), card=Color3.fromRGB(28,31,40), red=Color3.fromRGB(245,62,81), white=Color3.fromRGB(240,242,248), muted=Color3.fromRGB(157,166,184)}
-local function new(kind,parent,props)
-    local o=Instance.new(kind)
-    for k,v in pairs(props or {}) do o[k]=v end
-    o.Parent=parent
-    return o
+-- DRAGON X V5 | Instalador de experiencia propria
+-- Cole este arquivo inteiro na Command Bar do Roblox Studio, fora do Play.
+-- Nao e um script de executor ou uma modificacao de Ride a Dragon.
+local Run = game:GetService("RunService")
+assert(Run:IsStudio() and not Run:IsRunning(), "Use a Command Bar do Studio fora do Play")
+local serverParent = game:GetService("ServerScriptService")
+local clientParent = game:GetService("StarterPlayer"):WaitForChild("StarterPlayerScripts")
+assert(not serverParent:FindFirstChild("DragonX_Server") and not clientParent:FindFirstChild("DragonX_Client"), "Instalacao existente: preserve ou renomeie os scripts antes de reinstalar")
+local serverSource = [=[
+-- DRAGON X V5 | ServerScriptService > Script
+-- Original, server-authoritative gameplay for an experience you own.
+local Players = game:GetService("Players")
+local RS = game:GetService("ReplicatedStorage")
+local DSS = game:GetService("DataStoreService")
+local store = DSS:GetDataStore("DragonX_V5_Profile_1")
+local rng = Random.new()
+local MAX_EGGS, MAX_DRAGONS, MAX_LEVEL = 30, 40, 50
+local rarities = {
+    {name="Common", color=Color3.fromRGB(102,197,129), weight=60, income=3},
+    {name="Rare", color=Color3.fromRGB(70,151,255), weight=27, income=7},
+    {name="Epic", color=Color3.fromRGB(184,95,255), weight=11, income=16},
+    {name="Legendary", color=Color3.fromRGB(255,185,69), weight=2, income=40},
+}
+local flags = {Collect=true,Hatch=true,Feed=true,Place=true,Farm=true,Rebirth=true}
+local remotes = Instance.new("Folder")
+remotes.Name = "DragonXRemotes"
+remotes.Parent = RS
+local command = Instance.new("RemoteEvent",remotes); command.Name = "Command"
+local snapshot = Instance.new("RemoteEvent",remotes); snapshot.Name = "Snapshot"
+local world = Instance.new("Folder",workspace); world.Name = "DragonXWorld"
+local sessions, usedPlots, lastRequest = {}, {}, {}
+local function newProfile()
+    return {coins=0,food=0,rebirths=0,eggs={},dragons={},nextId=0,hatching=nil,auto={}}
 end
-local function rounded(o,n) new('UICorner',o,{CornerRadius=UDim.new(0,n or 10)}) end
-local gui=new('ScreenGui',pg,{Name='DragonXVisualV6',ResetOnSpawn=false})
-local root=new('Frame',gui,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),Size=UDim2.fromOffset(460,340),BackgroundColor3=C.bg,BorderSizePixel=0})
-rounded(root,16)
-new('UIStroke',root,{Color=C.red,Transparency=.45,Thickness=1})
-local scale=new('UIScale',root,{Scale=1})
-local function fit()
-    local camera=workspace.CurrentCamera
-    if camera then local s=camera.ViewportSize; scale.Scale=math.min(1,s.X/490,s.Y/370) end
+local function int(n,lo,hi)
+    if type(n)~="number" or n~=n then return lo end
+    return math.clamp(math.floor(n),lo,hi)
 end
-local function label(txt,x,y,w,h,size,color)
-    return new('TextLabel',root,{Text=txt,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundTransparency=1,TextColor3=color or C.white,Font=Enum.Font.GothamBold,TextSize=size,TextXAlignment=Enum.TextXAlignment.Left})
+local function clean(raw)
+    local d=newProfile()
+    if type(raw)~="table" then return d end
+    d.coins=int(raw.coins,0,1e12); d.food=int(raw.food,0,1e9); d.rebirths=int(raw.rebirths,0,1000)
+    if type(raw.eggs)=="table" then
+        for i,v in ipairs(raw.eggs) do if i>MAX_EGGS then break end; table.insert(d.eggs,int(v,1,4)) end
+    end
+    if type(raw.dragons)=="table" then
+        for i,v in ipairs(raw.dragons) do
+            if i>MAX_DRAGONS then break end
+            if type(v)=="table" then
+                d.nextId+=1
+                table.insert(d.dragons,{id=d.nextId,rarity=int(v.rarity,1,4),level=int(v.level,1,MAX_LEVEL),placed=v.placed==true})
+            end
+        end
+    end
+    if type(raw.hatching)=="table" then d.hatching={rarity=int(raw.hatching.rarity,1,4),finish=int(raw.hatching.finish,0,1e11)} end
+    if type(raw.auto)=="table" then for k in pairs(flags) do d.auto[k]=raw.auto[k]==true end end
+    return d
 end
-local function button(txt,x,y,w,h,fn)
-    local b=new('TextButton',root,{Text=txt,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=C.card,TextColor3=C.white,Font=Enum.Font.GothamBold,TextSize=14,BorderSizePixel=0})
-    rounded(b); b.Activated:Connect(fn); return b
+local function roll()
+    local n=rng:NextInteger(1,100)
+    for i,r in ipairs(rarities) do n-=r.weight; if n<=0 then return i end end
+    return 1
 end
-label('DRAGON X / V6',20,12,370,36,24,C.red)
-label('VISUAL UTILITIES  /  LOCAL CLIENT',20,50,420,22,12,C.muted)
-local fpsLabel=label('FPS: --',20,83,205,30,18)
-local fovLabel=label('FOV: --',240,83,200,30,18)
-local originals={}
-local function remember(cam) if cam and originals[cam]==nil then originals[cam]=cam.FieldOfView end end
-local function fov(delta)
-    local cam=workspace.CurrentCamera
-    if cam then remember(cam); cam.FieldOfView=math.clamp(cam.FieldOfView+delta,40,120) end
+local function part(parent,name,size,pos,color,shape)
+    local p=Instance.new("Part"); p.Name=name; p.Size=size; p.Position=pos; p.Color=color
+    p.Anchored=true; p.TopSurface=Enum.SurfaceType.Smooth; p.BottomSurface=Enum.SurfaceType.Smooth
+    if shape then p.Shape=shape end; p.Parent=parent; return p
 end
-local function restore()
-    for cam,value in pairs(originals) do if cam.Parent then cam.FieldOfView=value end end
-    table.clear(originals)
+local function sign(p,txt)
+    local b=Instance.new("BillboardGui",p); b.Size=UDim2.fromOffset(180,45); b.StudsOffset=Vector3.new(0,4,0); b.AlwaysOnTop=true; b.MaxDistance=90
+    local l=Instance.new("TextLabel",b); l.Size=UDim2.fromScale(1,1); l.BackgroundTransparency=1; l.Text=txt; l.Font=Enum.Font.GothamBold; l.TextColor3=Color3.new(1,1,1); l.TextStrokeTransparency=.3; l.TextScaled=true
 end
-button('FOV - 5',20,126,205,46,function() fov(-5) end)
-button('FOV + 5',235,126,205,46,function() fov(5) end)
-button('RESET FOV',20,185,420,42,restore)
-local showFPS=true
-button('TOGGLE FPS DISPLAY',20,239,420,42,function() showFPS=not showFPS; fpsLabel.Visible=showFPS end)
-label('G: mostrar / esconder  |  Sem automacoes de jogo',20,296,420,24,11,C.muted)
-button('X',400,13,40,34,function() root.Visible=false end)
-local toggle=new('TextButton',gui,{Text='DX',Position=UDim2.fromOffset(12,120),Size=UDim2.fromOffset(48,40),BackgroundColor3=C.red,TextColor3=C.white,Font=Enum.Font.GothamBold,TextSize=15,BorderSizePixel=0})
-rounded(toggle)
-toggle.Activated:Connect(function() root.Visible=not root.Visible end)
-local input=UIS.InputBegan:Connect(function(key,processed) if not processed and key.KeyCode==Enum.KeyCode.G then root.Visible=not root.Visible end end)
-local frames,elapsed=0,0
-local update=Run.RenderStepped:Connect(function(dt)
-    frames+=1; elapsed+=dt
-    if elapsed>=.5 then
-        fpsLabel.Text=string.format('FPS: %.0f',frames/elapsed)
-        local camera=workspace.CurrentCamera
-        if camera then fovLabel.Text=string.format('FOV: %.0f',camera.FieldOfView) end
-        fit(); frames=0; elapsed=0
+local function prompt(p,action,object,cb)
+    local q=Instance.new("ProximityPrompt",p); q.ActionText=action; q.ObjectText=object; q.MaxActivationDistance=12; q.HoldDuration=0; q.Triggered:Connect(cb)
+end
+local function cost(d) return 1000*(d.rebirths+1) end
+local function slots(d) return math.min(8,3+d.rebirths) end
+local function income(d)
+    local sum=0
+    for _,v in ipairs(d.dragons) do if v.placed then sum+=rarities[v.rarity].income*v.level end end
+    return sum*(1+d.rebirths)
+end
+local function message(s,t) s.message=t end
+local function send(s)
+    if sessions[s.player]~=s then return end
+    local d=s.data; local names={}; local placed=0; local best=0
+    for _,v in ipairs(d.dragons) do
+        if v.placed then placed+=1 end; best=math.max(best,v.level)
+        table.insert(names,{id=v.id,name=rarities[v.rarity].name,level=v.level,placed=v.placed})
+    end
+    local eggCounts={0,0,0,0}; for _,r in ipairs(d.eggs) do eggCounts[r]+=1 end
+    snapshot:FireClient(s.player,{coins=d.coins,food=d.food,rebirths=d.rebirths,eggs=#d.eggs,eggCounts=eggCounts,dragons=#d.dragons,inventory=names,placed=placed,slots=slots(d),best=best,income=income(d),cost=cost(d),auto=d.auto,hatch=d.hatching and math.max(0,d.hatching.finish-os.time()) or nil,hatchName=d.hatching and rarities[d.hatching.rarity].name or nil,message=s.message,saving=s.canSave,plot=s.plot.Name})
+end
+local function drawDragons(s)
+    s.display:ClearAllChildren(); local i=0
+    for _,d in ipairs(s.data.dragons) do if d.placed then
+        i+=1; local r=rarities[d.rarity]; local at=s.origin+Vector3.new(-28+((i-1)%4)*17,3,-23-math.floor((i-1)/4)*15)
+        local m=Instance.new("Model",s.display); m.Name=r.name.." Dragon "..d.id
+        local body=part(m,"Body",Vector3.new(5,3,7),at,r.color,Enum.PartType.Ball); body.CanCollide=false
+        local head=part(m,"Head",Vector3.new(3,3,3),at+Vector3.new(0,1,-4),r.color,Enum.PartType.Ball); head.CanCollide=false
+        for _,side in ipairs({-1,1}) do
+            local w=part(m,"Wing",Vector3.new(7,.45,4),at+Vector3.new(side*5,1,0),r.color); w.CanCollide=false; w.Orientation=Vector3.new(0,0,side*18)
+            local eye=part(m,"Eye",Vector3.new(.45,.45,.45),head.Position+Vector3.new(side*1.1,.4,-.9),Color3.fromRGB(245,245,245),Enum.PartType.Ball); eye.CanCollide=false
+        end
+        local tail=part(m,"Tail",Vector3.new(1.5,1.5,5),at+Vector3.new(0,0,5),r.color); tail.CanCollide=false
+        sign(body,r.name.." • Lv."..d.level)
+    end end
+end
+local function spawnEgg(s,index)
+    if sessions[s.player]~=s or s.eggParts[index] then return end
+    local r=roll(); local at=s.origin+Vector3.new(-24+((index-1)%4)*16,2,18+math.floor((index-1)/4)*14)
+    local p=part(s.eggFolder,"Egg_"..index,Vector3.new(2.6,3.8,2.6),at,rarities[r].color,Enum.PartType.Ball)
+    p.Material=Enum.Material.SmoothPlastic; p:SetAttribute("Rarity",rarities[r].name); p:SetAttribute("DragonXEgg",true); sign(p,rarities[r].name.." Egg")
+    s.eggParts[index]={part=p,rarity=r}
+    prompt(p,"Collect",rarities[r].name.." Egg",function(player)
+        if player~=s.player or #s.data.eggs>=MAX_EGGS or not s.eggParts[index] then return end
+        local egg=s.eggParts[index]; s.eggParts[index]=nil; table.insert(s.data.eggs,egg.rarity); egg.part:Destroy(); message(s,"Egg collected")
+        task.delay(8,function() spawnEgg(s,index) end); send(s)
+    end)
+end
+local function collect(s)
+    if #s.data.eggs>=MAX_EGGS then return end
+    local choice=nil
+    for i,v in pairs(s.eggParts) do if not choice or v.rarity>s.eggParts[choice].rarity then choice=i end end
+    if not choice then return end
+    local e=s.eggParts[choice]; s.eggParts[choice]=nil; e.part:Destroy(); table.insert(s.data.eggs,e.rarity)
+    task.delay(8,function() spawnEgg(s,choice) end); message(s,"Collected "..rarities[e.rarity].name.." egg")
+end
+local function hatch(s)
+    local d=s.data; if d.hatching or #d.eggs==0 or #d.dragons>=MAX_DRAGONS then return end
+    local best=1; for i,r in ipairs(d.eggs) do if r>d.eggs[best] then best=i end end
+    local r=table.remove(d.eggs,best); d.hatching={rarity=r,finish=os.time()+8+4*r}; message(s,"Incubating "..rarities[r].name.." egg")
+end
+local function finishHatch(s)
+    local d=s.data; local h=d.hatching
+    if not h or h.finish>os.time() or #d.dragons>=MAX_DRAGONS then return end
+    d.nextId+=1; table.insert(d.dragons,{id=d.nextId,rarity=h.rarity,level=1,placed=false}); d.hatching=nil
+    message(s,"Hatched "..rarities[h.rarity].name.." dragon!")
+end
+local function feed(s,id)
+    local d=s.data; local target=nil
+    for _,v in ipairs(d.dragons) do
+        if v.level<MAX_LEVEL and (not id or v.id==id) and d.food>=v.level*2 then
+            if not target or v.rarity>target.rarity or (v.rarity==target.rarity and v.level<target.level) then target=v end
+        end
+    end
+    if not target then return end
+    d.food-=target.level*2; target.level+=1; if target.placed then drawDragons(s) end
+    message(s,"Dragon leveled up to "..target.level)
+end
+local function place(s)
+    local d=s.data; local ranked=table.clone(d.dragons)
+    table.sort(ranked,function(a,b) local x=rarities[a.rarity].income*a.level; local y=rarities[b.rarity].income*b.level; if x==y then return a.id<b.id end; return x>y end)
+    local changed=false
+    for i,v in ipairs(ranked) do local value=i<=slots(d); if v.placed~=value then v.placed=value; changed=true end end
+    if changed then drawDragons(s); message(s,"Habitat optimized") end
+end
+local function farm(s)
+    if os.clock()<s.nextFarm then return end
+    s.nextFarm=os.clock()+4; local d=s.data; d.coins=math.min(1e12,d.coins+20*(1+d.rebirths)); d.food=math.min(1e9,d.food+5); message(s,"Harvested coins and food")
+end
+local function rebirth(s)
+    local d=s.data; if d.rebirths>=1000 or d.coins<cost(d) then return end
+    d.rebirths+=1; d.coins=0; d.food=0; message(s,"Rebirth complete! Dragons and eggs retained.")
+end
+local actions={Collect=collect,Hatch=hatch,Feed=feed,Place=place,Farm=farm,Rebirth=rebirth}
+local function teleport(s,dest)
+    local pos=s.destinations[dest]; local ch=s.player.Character; if pos and ch and ch:FindFirstChild("HumanoidRootPart") then ch:PivotTo(CFrame.new(pos)) end
+end
+local function createPlot(s)
+    local plot=Instance.new("Folder",world); plot.Name="Plot_"..s.player.UserId; s.plot=plot
+    plot:SetAttribute("OwnerUserId",s.player.UserId)
+    s.eggFolder=Instance.new("Folder",plot); s.eggFolder.Name="Eggs"
+    s.display=Instance.new("Folder",plot); s.display.Name="Dragons"
+    local o=s.origin
+    part(plot,"Island",Vector3.new(115,1,110),o,Color3.fromRGB(36,54,49))
+    local home=part(plot,"Home",Vector3.new(18,1,10),o+Vector3.new(0,1,0),Color3.fromRGB(47,64,87)); sign(home,"DRAGON X / HOME")
+    local incubator=part(plot,"Incubator",Vector3.new(8,3,8),o+Vector3.new(-43,2,0),Color3.fromRGB(126,65,112)); sign(incubator,"INCUBATOR")
+    local harvest=part(plot,"Farm",Vector3.new(8,3,8),o+Vector3.new(43,2,0),Color3.fromRGB(196,133,57)); sign(harvest,"HARVEST")
+    prompt(incubator,"Hatch","Incubator",function(p) if p==s.player then hatch(s); send(s) end end)
+    prompt(harvest,"Harvest","Farm",function(p) if p==s.player then farm(s); send(s) end end)
+    s.destinations={Home=o+Vector3.new(0,5,0),Eggs=o+Vector3.new(0,5,13),Habitat=o+Vector3.new(0,5,-12),Farm=o+Vector3.new(35,5,0),Incubator=o+Vector3.new(-35,5,0)}
+    for i=1,8 do spawnEgg(s,i) end; drawDragons(s)
+end
+local function save(s)
+    if not s.canSave or s.saving then return end
+    s.saving=true
+    local d=s.data
+    local payload={coins=d.coins,food=d.food,rebirths=d.rebirths,eggs=table.clone(d.eggs),dragons={},auto=table.clone(d.auto),hatching=d.hatching and table.clone(d.hatching) or nil}
+    for _,v in ipairs(d.dragons) do table.insert(payload.dragons,table.clone(v)) end
+    local ok,err=pcall(function() store:SetAsync("u"..s.player.UserId,payload) end)
+    s.saving=false; if not ok then warn("DragonX save failed: "..tostring(err)) end
+end
+local function join(p)
+    local ok,raw=pcall(function() return store:GetAsync("u"..p.UserId) end)
+    if p.Parent~=Players then return end
+    local index=1; while usedPlots[index] do index+=1 end; usedPlots[index]=true
+    local s={player=p,data=clean(ok and raw or nil),canSave=ok,origin=Vector3.new(((index-1)%5)*150,10,math.floor((index-1)/5)*150),index=index,eggParts={},nextFarm=0,message=ok and "Ready" or "DataStore unavailable: session only"}
+    sessions[p]=s; createPlot(s); finishHatch(s)
+    p.CharacterAdded:Connect(function(ch) ch:WaitForChild("HumanoidRootPart",10); if sessions[p]==s then teleport(s,"Home") end end)
+    if p.Character then task.defer(function() if p.Character then p.Character:WaitForChild("HumanoidRootPart",10); if sessions[p]==s then teleport(s,"Home") end end end) end
+    send(s)
+end
+command.OnServerEvent:Connect(function(p,op,a,b)
+    local s=sessions[p]; if not s or type(op)~="string" then return end
+    local now=os.clock(); if now-(lastRequest[p] or -10)<.12 then return end; lastRequest[p]=now
+    if op=="toggle" and type(a)=="string" and flags[a] and type(b)=="boolean" then s.data.auto[a]=b
+    elseif op=="stop" then table.clear(s.data.auto); message(s,"All automation stopped")
+    elseif op=="action" and type(a)=="string" and actions[a] then
+        if a=="Feed" then actions[a](s,type(b)=="number" and b or nil) else actions[a](s) end
+    elseif op=="teleport" and type(a)=="string" then teleport(s,a)
+    elseif op~="sync" then return end
+    send(s)
+end)
+Players.PlayerAdded:Connect(join)
+for _,p in ipairs(Players:GetPlayers()) do task.spawn(join,p) end
+Players.PlayerRemoving:Connect(function(p)
+    local s=sessions[p]; if not s then return end; sessions[p]=nil; lastRequest[p]=nil; usedPlots[s.index]=nil; s.plot:Destroy()
+    while s.saving do task.wait(.1) end; save(s)
+end)
+task.spawn(function()
+    while true do task.wait(1)
+        for _,s in pairs(sessions) do
+            finishHatch(s)
+            local d=s.data; d.coins=math.min(1e12,d.coins+income(d))
+            for _,key in ipairs({"Collect","Hatch","Farm","Feed","Place","Rebirth"}) do if d.auto[key] then actions[key](s) end end
+            send(s)
+        end
     end
 end)
-fit()
-gui.Destroying:Connect(function() input:Disconnect(); update:Disconnect(); restore() end)
+task.spawn(function() while true do task.wait(60); for _,s in pairs(sessions) do task.spawn(save,s) end end end)
+game:BindToClose(function()
+    local remaining=0
+    for _,s in pairs(sessions) do remaining+=1; task.spawn(function() while s.saving do task.wait(.1) end; save(s); remaining-=1 end) end
+    local t=os.clock(); while remaining>0 and os.clock()-t<25 do task.wait(.1) end
+end)
+]=]
+local clientSource = [=[
+-- DRAGON X V5 | StarterPlayer > StarterPlayerScripts > LocalScript
+local Players=game:GetService("Players")
+local RS=game:GetService("ReplicatedStorage")
+local UIS=game:GetService("UserInputService")
+local Run=game:GetService("RunService")
+local p=Players.LocalPlayer
+local pg=p:WaitForChild("PlayerGui")
+local remotes=RS:WaitForChild("DragonXRemotes")
+local cmd=remotes:WaitForChild("Command")
+local snapshot=remotes:WaitForChild("Snapshot")
+local old=pg:FindFirstChild("DragonX_V5"); if old then old:Destroy() end
+local C={bg=Color3.fromRGB(13,15,20),side=Color3.fromRGB(20,23,30),card=Color3.fromRGB(28,32,41),stroke=Color3.fromRGB(49,54,67),red=Color3.fromRGB(244,64,88),white=Color3.fromRGB(240,242,248),muted=Color3.fromRGB(153,164,184),green=Color3.fromRGB(69,221,157)}
+local function new(kind,parent,props)
+    local o=Instance.new(kind); for k,v in pairs(props or {}) do o[k]=v end; o.Parent=parent; return o
+end
+local function rounded(o,r) new("UICorner",o,{CornerRadius=UDim.new(0,r or 10)}) end
+local function label(parent,t,x,y,w,h,size,color,bold)
+    return new("TextLabel",parent,{Text=t,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),TextSize=size or 14,Font=bold and Enum.Font.GothamBold or Enum.Font.Gotham,TextColor3=color or C.white,BackgroundTransparency=1,TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd})
+end
+local function button(parent,t,x,y,w,h,color)
+    local b=new("TextButton",parent,{Text=t,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),TextSize=13,Font=Enum.Font.GothamBold,TextColor3=C.white,BackgroundColor3=color or C.card,BorderSizePixel=0}); rounded(b,8); return b
+end
+local gui=new("ScreenGui",pg,{Name="DragonX_V5",ResetOnSpawn=false,ZIndexBehavior=Enum.ZIndexBehavior.Sibling,DisplayOrder=12})
+local root=new("Frame",gui,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),Size=UDim2.fromOffset(760,500),BackgroundColor3=C.bg,BorderSizePixel=0,ClipsDescendants=true}); rounded(root,14)
+new("UIStroke",root,{Color=C.stroke,Thickness=1})
+local scale=new("UIScale",root,{Scale=1})
+local function resize() local camera=workspace.CurrentCamera; if camera then local v=camera.ViewportSize; scale.Scale=math.min(1,(v.X-16)/760,(v.Y-36)/500) end end
+resize(); local resizeConn=workspace.CurrentCamera and workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(resize)
+local side=new("Frame",root,{Size=UDim2.fromOffset(190,500),BackgroundColor3=C.side,BorderSizePixel=0})
+label(side,"DRAGON X",18,17,160,29,25,C.red,true); label(side,"V5  /  SERVER EDITION",18,48,165,18,11,C.muted,true)
+local header=label(root,"Overview",212,14,470,34,25,C.white,true)
+local sub=label(root,"Connecting to server…",212,51,470,20,12,C.muted)
+local hide=button(root,"−",706,15,34,34,C.side); hide.Activated:Connect(function() root.Visible=false end)
+local quick=button(gui,"DRAGON X",10,100,92,34,C.red); quick.Activated:Connect(function() root.Visible=not root.Visible end)
+local footer=label(root,"Waiting for server",212,466,526,24,12,C.muted)
+local stats=label(root,"",212,79,526,25,13,C.green,true)
+local body=new("ScrollingFrame",root,{Position=UDim2.fromOffset(212,117),Size=UDim2.fromOffset(526,337),BackgroundTransparency=1,BorderSizePixel=0,ScrollBarThickness=4,ScrollBarImageColor3=C.red,CanvasSize=UDim2.fromOffset(0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y})
+local state=nil; local tab="Overview"; local nav={}; local uiToggles={}; local liveLabels={}; local localVisual=false; local highlights={}; local lastInv=""; local lastPlot=""; local render
+local function clearHighlights() for _,h in pairs(highlights) do h:Destroy() end; table.clear(highlights) end
+local function updateHighlights()
+    if not localVisual or not state then clearHighlights(); return end
+    local world=workspace:FindFirstChild("DragonXWorld"); local plot=world and world:FindFirstChild(state.plot); local eggs=plot and plot:FindFirstChild("Eggs")
+    if not eggs then clearHighlights(); return end
+    for egg,h in pairs(highlights) do if egg.Parent~=eggs then h:Destroy(); highlights[egg]=nil end end
+    for _,egg in ipairs(eggs:GetChildren()) do if egg:IsA("BasePart") and not highlights[egg] then
+        local h=new("Highlight",gui,{Adornee=egg,FillColor=egg.Color,OutlineColor=C.white,FillTransparency=.55,DepthMode=Enum.HighlightDepthMode.AlwaysOnTop}); highlights[egg]=h
+    end end
+end
+local function request(op,a,b) cmd:FireServer(op,a,b) end
+local function paint()
+    if not state then return end
+    stats.Text=string.format("$ %s   •   Food %s   •   Rebirths %d   •   +%s/s",tostring(state.coins),tostring(state.food),state.rebirths,tostring(state.income))
+    sub.Text=state.saving and "SERVER ONLINE  •  Persistent profile enabled" or "SERVER ONLINE  •  Session only (DataStore unavailable)"
+    sub.TextColor3=state.saving and C.green or C.muted; footer.Text=state.message or "Ready"
+    for key,b in pairs(uiToggles) do local on=key=="Visuals" and localVisual or (state.auto[key]==true); b.Text=on and "ON" or "OFF"; b.BackgroundColor3=on and Color3.fromRGB(35,119,88) or C.stroke end
+    for key,l in pairs(liveLabels) do
+        if key=="Eggs" then l.Text=string.format("%d / 30   •   C %d | R %d | E %d | L %d",state.eggs,table.unpack(state.eggCounts))
+        elseif key=="Dragons" then l.Text=string.format("%d / 40   •   %d / %d placed",state.dragons,state.placed,state.slots)
+        elseif key=="Hatch" then l.Text=state.hatch~=nil and string.format("%s egg • %ds remaining",state.hatchName,state.hatch) or "Incubator available"
+        elseif key=="Rebirth" then l.Text=string.format("Next rebirth: $%d",state.cost)
+        elseif key=="Level" then l.Text="Highest dragon level: "..state.best end
+    end
+    updateHighlights()
+end
+local function info(y,title,detail,key)
+    local f=new("Frame",body,{Position=UDim2.fromOffset(0,y),Size=UDim2.fromOffset(510,66),BackgroundColor3=C.card,BorderSizePixel=0}); rounded(f)
+    label(f,title,14,8,480,22,16,C.white,true)
+    local l=label(f,detail,14,34,480,20,13,C.muted); if key then liveLabels[key]=l end
+end
+local function card(y,title,detail,key)
+    local f=new("Frame",body,{Position=UDim2.fromOffset(0,y),Size=UDim2.fromOffset(510,80),BackgroundColor3=C.card,BorderSizePixel=0}); rounded(f)
+    label(f,title,14,10,330,24,16,C.white,true); label(f,detail,14,39,335,28,12,C.muted)
+    local b=button(f,"OFF",422,13,72,32,C.stroke); uiToggles[key]=b
+    b.Activated:Connect(function()
+        if key=="Visuals" then localVisual=not localVisual; paint() elseif state then request("toggle",key,not state.auto[key]) end
+    end)
+    if key~="Visuals" then local one=button(f,"RUN ONCE",350,13,66,32,C.side); one.TextSize=10; one.Activated:Connect(function() request("action",key) end) end
+end
+local function inventoryKey()
+    if not state then return "" end
+    local t={}; for _,v in ipairs(state.inventory) do t[#t+1]=v.id..":"..v.level..":"..tostring(v.placed) end; return table.concat(t,",")
+end
+render=function(name,keepScroll)
+    tab=name; local oldPos=body.CanvasPosition; body:ClearAllChildren(); table.clear(uiToggles); table.clear(liveLabels)
+    header.Text=name; for n,b in pairs(nav) do b.BackgroundColor3=n==name and Color3.fromRGB(107,33,49) or C.side end
+    if name=="Overview" then
+        info(0,"Egg inventory","Waiting…","Eggs"); info(76,"Dragon collection","Waiting…","Dragons"); info(152,"Incubation","Waiting…","Hatch"); info(228,"Progress","Waiting…","Rebirth")
+    elseif name=="Eggs" then
+        card(0,"AUTO COLLECT EGGS","Collect available eggs, rarest first.","Collect"); card(90,"AUTO HATCH","Start incubation when available.","Hatch"); info(180,"Incubator","Waiting…","Hatch"); info(256,"Egg inventory","Waiting…","Eggs")
+    elseif name=="Dragons" then
+        card(0,"AUTO FEED","Upgrade dragons using earned food.","Feed"); card(90,"AUTO PLACE","Choose the highest-income dragons.","Place"); info(180,"Habitat","Waiting…","Dragons"); info(256,"Dragon level","Waiting…","Level")
+        local y=332
+        if state then for _,d in ipairs(state.inventory) do
+            local f=new("Frame",body,{Position=UDim2.fromOffset(0,y),Size=UDim2.fromOffset(510,47),BackgroundColor3=C.card,BorderSizePixel=0}); rounded(f)
+            label(f,d.name.." #"..d.id.."  |  Lv."..d.level..(d.placed and "  •  Placed" or ""),12,0,390,47,13,C.white,true)
+            local b=button(f,"FEED",422,7,72,33,C.side); local id=d.id; b.Activated:Connect(function() request("action","Feed",id) end); y+=55
+        end end
+        lastInv=inventoryKey()
+    elseif name=="Progress" then
+        card(0,"AUTO FARM","Harvest food and coins every four seconds.","Farm"); card(90,"AUTO REBIRTH","Reset money and food for permanent boost.","Rebirth"); info(180,"Next milestone","Waiting…","Rebirth")
+    elseif name=="Teleport" then
+        for i,dest in ipairs({"Home","Eggs","Habitat","Farm","Incubator"}) do local b=button(body,"GO TO  /  "..string.upper(dest),0,(i-1)*60,510,50); b.Activated:Connect(function() request("teleport",dest) end) end
+    elseif name=="Visuals" then
+        card(0,"EGG HIGHLIGHTS","Highlight eggs in your own plot.","Visuals")
+        local fov=button(body,"FOV 85",0,94,250,48); fov.Activated:Connect(function() if workspace.CurrentCamera then workspace.CurrentCamera.FieldOfView=85 end end)
+        local reset=button(body,"RESET FOV 70",260,94,250,48); reset.Activated:Connect(function() if workspace.CurrentCamera then workspace.CurrentCamera.FieldOfView=70 end end)
+    end
+    body.CanvasPosition=keepScroll and oldPos or Vector2.zero; paint()
+end
+for i,name in ipairs({"Overview","Eggs","Dragons","Progress","Teleport","Visuals"}) do local b=button(side,name,12,84+(i-1)*45,166,38,C.side); nav[name]=b; b.Activated:Connect(function() render(name) end) end
+local stop=button(side,"STOP ALL",12,370,166,44,C.red); stop.Activated:Connect(function() localVisual=false; clearHighlights(); request("stop"); paint() end)
+local fpsLabel=label(side,"FPS —  |  G: menu",16,438,158,22,12,C.muted)
+label(side,"DRAGON X / ORIGINAL GAME",16,465,170,18,10,C.muted,true)
+local input=UIS.InputBegan:Connect(function(k,processed) if not processed and k.KeyCode==Enum.KeyCode.G then root.Visible=not root.Visible end end)
+local accum,frames=0,0; local fps=Run.RenderStepped:Connect(function(dt) accum+=dt; frames+=1; if accum>=1 then fpsLabel.Text=string.format("FPS %d  |  G: menu",math.floor(frames/accum+.5)); accum,frames=0,0 end end)
+local connection=snapshot.OnClientEvent:Connect(function(s)
+    if type(s)~="table" then return end; state=s
+    if lastPlot~=s.plot then lastPlot=s.plot; clearHighlights() end
+    if tab=="Dragons" and inventoryKey()~=lastInv then render(tab,true) else paint() end
+end)
+gui.Destroying:Connect(function() input:Disconnect(); fps:Disconnect(); connection:Disconnect(); if resizeConn then resizeConn:Disconnect() end; clearHighlights() end)
+render("Overview"); request("sync")
+]=]
+local server = Instance.new("Script")
+server.Name = "DragonX_Server"
+local client = Instance.new("LocalScript")
+client.Name = "DragonX_Client"
+local ok, err = pcall(function()
+    server.Source = serverSource
+    client.Source = clientSource
+    server.Parent = serverParent
+    client.Parent = clientParent
+end)
+if not ok then
+    server:Destroy()
+    client:Destroy()
+    error("Instalacao cancelada: " .. tostring(err))
+end
+print("DRAGON X instalado. Use Play ou publique sua experiencia; tecla G abre o painel.")
